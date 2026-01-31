@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Slipstream: Career Mode</title>
+    <style>
+        :root { --accent: #ffcc00; --danger: #ff3333; --success: #00ff66; }
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; color: white; user-select: none; }
+        
+        .overlay { 
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            transition: 0.3s; z-index: 100; backdrop-filter: blur(10px); background: rgba(0,0,0,0.8);
+        }
+        .hidden { display: none !important; }
+
+        h1 { font-size: 3rem; text-transform: uppercase; letter-spacing: 10px; margin-bottom: 10px; text-shadow: 0 0 25px var(--accent); }
+        h2 { font-size: 1.2rem; color: #aaa; margin-bottom: 30px; letter-spacing: 2px; }
+        
+        .menu-btns { display: flex; flex-direction: column; gap: 12px; width: 400px; }
+        
+        button { 
+            background: #fff; border: none; color: #000; padding: 15px; 
+            font-size: 1rem; cursor: pointer; font-weight: 800; text-transform: uppercase; border-radius: 4px;
+            transition: 0.2s; display: flex; justify-content: space-between; align-items: center;
+        }
+        button:hover { background: var(--accent); transform: scale(1.02); }
+        button:disabled { background: #444; color: #888; cursor: not-allowed; transform: none; }
+
+        .stat-row { display: flex; justify-content: space-between; font-size: 0.9rem; color: #ccc; padding: 0 5px; }
+        .currency { color: var(--success); text-shadow: 0 0 10px rgba(0,255,100,0.4); }
+
+        /* HUD */
+        #hud { position: absolute; top: 0; left: 0; width:100%; height:100%; pointer-events: none; display: none; z-index: 50; }
+        .hud-panel { position: absolute; background: rgba(0,0,0,0.6); padding: 10px 20px; border-radius: 8px; border: 1px solid #333; }
+        
+        #score-box { top: 20px; left: 20px; }
+        #score-val { font-size: 3rem; font-weight: 900; line-height: 1; }
+        #money-gain { font-size: 1.2rem; color: var(--success); margin-top: 5px; opacity: 0; transition: opacity 0.5s; }
+        
+        #mirror-box {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            width: 300px; height: 60px; border: 3px solid #222; border-radius: 10px;
+            overflow: hidden; background: #000;
+        }
+
+        /* Garage Styles */
+        .car-selector { display: flex; gap: 10px; margin-bottom: 20px; }
+        .car-option { width: 60px; height: 60px; border-radius: 50%; border: 3px solid #333; cursor: pointer; transition: 0.2s; }
+        .car-option.selected { border-color: var(--accent); box-shadow: 0 0 15px var(--accent); transform: scale(1.1); }
+        .upgrade-box { background: rgba(255,255,255,0.05); padding: 15px; border-radius: 6px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div id="score-box" class="hud-panel">
+            <div style="font-size:0.8rem; color:#888;">DISTANCE</div>
+            <div id="score-val">0</div>
+            <div id="money-gain">+$0</div>
+        </div>
+        <div id="mirror-box"><canvas id="mirror-canvas" style="width:100%; height:100%; transform: scaleX(-1);"></canvas></div>
+    </div>
+
+    <div id="main-menu" class="overlay">
+        <h1>SLIPSTREAM</h1>
+        <h2 id="total-money-display">BANK: $0</h2>
+        <div class="menu-btns">
+            <button onclick="startGame()"><span>Drive</span> <span>&rsaquo;</span></button>
+            <button onclick="openGarage()"><span>Garage / Upgrades</span> <span>&rsaquo;</span></button>
+            <button onclick="ui('map-menu')"><span>Locations</span> <span>&rsaquo;</span></button>
+        </div>
+    </div>
+
+    <div id="garage-menu" class="overlay hidden">
+        <h1>GARAGE</h1>
+        <h2 id="garage-money">BANK: $0</h2>
+        
+        <div class="car-selector" id="car-list"></div>
+
+        <div id="car-details" class="menu-btns">
+            </div>
+        <br>
+        <button onclick="ui('main-menu')" style="width: 400px; justify-content: center;">Back</button>
+    </div>
+
+    <div id="map-menu" class="overlay hidden">
+        <h1>LOCATIONS</h1>
+        <div class="menu-btns">
+            <button onclick="setTheme('day')">Midday Bloom</button>
+            <button onclick="setTheme('sunset')">Sunset Strip</button>
+            <button onclick="setTheme('night')">Midnight Run</button>
+            <button onclick="ui('main-menu')" style="justify-content: center;">Back</button>
+        </div>
+    </div>
+
+    <div id="game-over" class="overlay hidden">
+        <h1 style="color:var(--danger)">TOTALED</h1>
+        <h2 id="run-report" style="color:#fff">Distance: 0 | Earned: $0</h2>
+        <div class="menu-btns">
+            <button onclick="startGame()" style="justify-content: center;">Try Again</button>
+            <button onclick="ui('main-menu')" style="justify-content: center; background: #333; color: white;">Main Menu</button>
+        </div>
+    </div>
+
+    <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }</script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- GAME DATA & SAVE SYSTEM ---
+        const CAR_DEFS = {
+            'red': { color: 0xcc0000, name: "Crimson GT", price: 0, baseSpeed: 1.0, baseHandle: 1.0 },
+            'blue': { color: 0x0055ff, name: "Cobalt Z", price: 2500, baseSpeed: 1.15, baseHandle: 1.1 },
+            'black': { color: 0x111111, name: "Shadow Spec", price: 8000, baseSpeed: 1.3, baseHandle: 1.3 }
+        };
+
+        let playerData = {
+            money: 0,
+            ownedCars: ['red'],
+            selectedCar: 'red',
+            upgrades: { // Level 0-5
+                'red': { engine: 0, handling: 0 },
+                'blue': { engine: 0, handling: 0 },
+                'black': { engine: 0, handling: 0 }
+            }
+        };
+
+        // Load Save
+        if(localStorage.getItem('slipstream_save_v2')) {
+            const saved = JSON.parse(localStorage.getItem('slipstream_save_v2'));
+            playerData = { ...playerData, ...saved };
+        }
+        function saveGame() { localStorage.setItem('slipstream_save_v2', JSON.stringify(playerData)); }
+
+        // --- ENGINE SETUP ---
+        let isPlaying = false, score = 0, speed = 0, lane = 1, cam = '1st';
+        let sessionMoney = 0;
+        
+        const scene = new THREE.Scene();
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        document.body.appendChild(renderer.domElement);
+
+        // Mirror
+        const mRen = new THREE.WebGLRenderer({ canvas: document.getElementById('mirror-canvas') });
+        const mCam = new THREE.PerspectiveCamera(60, 300/60, 0.1, 500);
+        
+        // Main Cam
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+
+        // Objects
+        const enemies = [], scenery = [];
+        const LANES = [-6, -2, 2, 6];
+
+        // --- ASSETS ---
+        const roadTex = (function() {
+            const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#1a1a1a'; ctx.fillRect(0,0,512,512);
+            // White lines
+            ctx.strokeStyle = '#666'; ctx.lineWidth = 6; ctx.setLineDash([40,50]);
+            [128, 384].forEach(x => { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,512); ctx.stroke(); });
+            // Double Yellow
+            ctx.strokeStyle = '#dda520'; ctx.lineWidth = 4; ctx.setLineDash([]);
+            [252, 260].forEach(x => { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,512); ctx.stroke(); });
+            const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 20); 
+            t.anisotropy = 16; return t;
+        })();
+        
+        const road = new THREE.Mesh(new THREE.PlaneGeometry(24, 1000), new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.8 }));
+        road.rotation.x = -Math.PI/2; scene.add(road);
+
+        const grass = new THREE.Mesh(new THREE.PlaneGeometry(300, 1000), new THREE.MeshStandardMaterial({ color: 0x112205 }));
+        grass.rotation.x = -Math.PI/2; grass.position.y = -0.1; scene.add(grass);
+
+        const ambLight = new THREE.AmbientLight(0xffffff, 0.5); scene.add(ambLight);
+        const sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(100, 100, 50); scene.add(sun);
+
+        // --- CAR FACTORY ---
+        function createCar(typeKey, isPlayer) {
+            const def = CAR_DEFS[typeKey] || { color: Math.random()*0xffffff };
+            const g = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: def.color, metalness: 0.6, roughness: 0.2 });
+            const blackMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+
+            // Chassis
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.5, 4.2), mat);
+            body.position.y = 0.5; g.add(body);
+
+            // Hood
+            const hood = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 1.4), mat);
+            hood.position.set(0, 0.8, -1.2); hood.rotation.x = 0.1; g.add(hood);
+
+            // Roof Group (Hidden in 1st Person)
+            const roofG = new THREE.Group();
+            const top = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 2), mat);
+            top.position.set(0, 1.0, 0.3); roofG.add(top);
+            const pillars = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.45, 1.8), blackMat);
+            pillars.position.set(0, 1.0, 0.3); roofG.add(pillars);
+            g.add(roofG);
+
+            if(isPlayer) {
+                // FIXED INTERIOR - Simplified to prevent clipping
+                const dash = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.4, 0.6), blackMat);
+                // Lowered and moved forward to stay out of camera near-clip
+                dash.position.set(0, 0.7, -0.8); 
+                g.add(dash);
+
+                const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.04, 8, 24), new THREE.MeshStandardMaterial({color: 0x222}));
+                wheel.position.set(-0.45, 0.85, -0.6);
+                wheel.rotation.set(-0.2, 0, 0);
+                g.add(wheel);
+
+                // Headlights
+                const lightL = new THREE.SpotLight(0xffffff, 0, 100, 0.5, 0.5, 1);
+                const lightR = lightL.clone();
+                lightL.position.set(-0.6, 0.6, -2); lightL.target.position.set(-0.6, 0, -20);
+                lightR.position.set(0.6, 0.6, -2); lightR.target.position.set(0.6, 0, -20);
+                g.add(lightL, lightL.target, lightR, lightR.target);
+
+                g.userData = { roofG, wheel, lights: [lightL, lightR], dash };
+            }
+
+            return g;
+        }
+
+        let player = createCar('red', true); scene.add(player);
+
+        function spawnTree(z) {
+            const t = new THREE.Group();
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.6, 3), new THREE.MeshStandardMaterial({color:0x443322}));
+            trunk.position.y = 1.5; t.add(trunk);
+            const top = new THREE.Mesh(new THREE.ConeGeometry(2.5, 6, 8), new THREE.MeshStandardMaterial({color:0x0a330a}));
+            top.position.y = 4.5; t.add(top);
+            t.position.set(Math.random()>0.5 ? 15+Math.random()*20 : -15-Math.random()*20, 0, z);
+            return t;
+        }
+
+        // --- GAME LOGIC ---
+
+        window.ui = (id) => {
+            document.querySelectorAll('.overlay').forEach(o => o.classList.add('hidden'));
+            if(id !== 'none') document.getElementById(id).classList.remove('hidden');
+            if(id === 'main-menu') updateMenuUI();
+        };
+
+        function updateMenuUI() {
+            document.getElementById('total-money-display').innerText = `BANK: $${playerData.money}`;
+            document.getElementById('garage-money').innerText = `BANK: $${playerData.money}`;
+        }
+
+        window.openGarage = () => {
+            const list = document.getElementById('car-list');
+            list.innerHTML = '';
+            
+            // Generate Car Icons
+            Object.keys(CAR_DEFS).forEach(key => {
+                const def = CAR_DEFS[key];
+                const div = document.createElement('div');
+                div.className = `car-option ${playerData.selectedCar === key ? 'selected' : ''}`;
+                div.style.backgroundColor = '#' + def.color.toString(16).padStart(6, '0');
+                div.onclick = () => selectGarageCar(key);
+                list.appendChild(div);
+            });
+            
+            selectGarageCar(playerData.selectedCar);
+            ui('garage-menu');
+        };
+
+        function selectGarageCar(key) {
+            // Update Selection UI
+            document.querySelectorAll('.car-option').forEach(el => el.classList.remove('selected'));
+            // Find the index matches the key order, simplified:
+            const list = document.getElementById('car-list');
+            const index = Object.keys(CAR_DEFS).indexOf(key);
+            if(list.children[index]) list.children[index].classList.add('selected');
+
+            const def = CAR_DEFS[key];
+            const owned = playerData.ownedCars.includes(key);
+            const ups = playerData.upgrades[key];
+            
+            const engCost = (ups.engine + 1) * 500;
+            const hanCost = (ups.handling + 1) * 500;
+
+            const container = document.getElementById('car-details');
+            
+            let html = `<h2>${def.name}</h2>`;
+            
+            if(!owned) {
+                html += `
+                    <div class="upgrade-box">
+                        <div class="stat-row"><span>PRICE</span> <span class="currency">$${def.price}</span></div>
+                    </div>
+                    <button onclick="buyCar('${key}')" ${playerData.money < def.price ? 'disabled' : ''}>PURCHASE</button>
+                `;
+            } else {
+                html += `
+                    <div class="upgrade-box">
+                        <div class="stat-row"><span>ENGINE LVL ${ups.engine}</span> <span>$${engCost}</span></div>
+                        <button onclick="buyUpgrade('${key}', 'engine')" ${playerData.money < engCost || ups.engine >= 5 ? 'disabled' : ''}>
+                            ${ups.engine >= 5 ? 'MAXED' : 'UPGRADE SPEED'}
+                        </button>
+                    </div>
+                    <div class="upgrade-box">
+                        <div class="stat-row"><span>HANDLING LVL ${ups.handling}</span> <span>$${hanCost}</span></div>
+                        <button onclick="buyUpgrade('${key}', 'handling')" ${playerData.money < hanCost || ups.handling >= 5 ? 'disabled' : ''}>
+                            ${ups.handling >= 5 ? 'MAXED' : 'UPGRADE HANDLING'}
+                        </button>
+                    </div>
+                    <button onclick="equipCar('${key}')" style="background:var(--success); color:#000;">DRIVE THIS CAR</button>
+                `;
+            }
+            container.innerHTML = html;
+        }
+
+        window.buyCar = (key) => {
+            const price = CAR_DEFS[key].price;
+            if(playerData.money >= price) {
+                playerData.money -= price;
+                playerData.ownedCars.push(key);
+                saveGame();
+                updateMenuUI();
+                selectGarageCar(key);
+            }
+        };
+
+        window.buyUpgrade = (key, type) => {
+            const lvl = playerData.upgrades[key][type];
+            const cost = (lvl + 1) * 500;
+            if(playerData.money >= cost && lvl < 5) {
+                playerData.money -= cost;
+                playerData.upgrades[key][type]++;
+                saveGame();
+                updateMenuUI();
+                selectGarageCar(key);
+            }
+        };
+
+        window.equipCar = (key) => {
+            playerData.selectedCar = key;
+            scene.remove(player);
+            player = createCar(key, true);
+            scene.add(player);
+            saveGame();
+            setTheme(currentTheme); // reapplies lights
+            openGarage(); // Refresh UI
+        };
+
+        let currentTheme = 'day';
+        window.setTheme = (t) => {
+            currentTheme = t;
+            const isDark = t !== 'day';
+            scene.background = new THREE.Color(t === 'day' ? 0x87ceeb : (t === 'sunset' ? 0xff7733 : 0x050510));
+            scene.fog = new THREE.Fog(scene.background, 20, 150);
+            sun.intensity = t === 'day' ? 1.0 : (t === 'sunset' ? 0.5 : 0.1);
+            ambLight.intensity = isDark ? 0.2 : 0.6;
+            
+            if(player.userData.lights) {
+                player.userData.lights.forEach(l => l.intensity = isDark ? 100 : 0);
+            }
+            ui('main-menu');
+        };
+
+        window.startGame = () => {
+            score = 0; sessionMoney = 0; isPlaying = true;
+            
+            // Calculate Stats based on Car + Upgrades
+            const carKey = playerData.selectedCar;
+            const def = CAR_DEFS[carKey];
+            const ups = playerData.upgrades[carKey];
+            
+            // Base speed 0.8, Max upgrades add significant boost
+            const speedMult = 1 + (ups.engine * 0.1); 
+            speed = (0.8 * def.baseSpeed) * speedMult; 
+
+            enemies.forEach(e => scene.remove(e)); enemies.length = 0;
+            scenery.forEach(s => scene.remove(s)); scenery.length = 0;
+            
+            document.getElementById('hud').style.display = 'block';
+            document.getElementById('money-gain').style.opacity = '0';
+            ui('none');
+        };
+
+        function gameOver() {
+            isPlaying = false;
+            playerData.money += sessionMoney;
+            saveGame();
+            document.getElementById('run-report').innerText = `Distance: ${Math.floor(score)} | Earned: $${sessionMoney}`;
+            ui('game-over');
+        }
+
+        let tick = 0;
+        function loop() {
+            requestAnimationFrame(loop);
+            if(!isPlaying) { renderer.render(scene, camera); return; }
+
+            // Movement & Handling
+            const carKey = playerData.selectedCar;
+            const handleStat = CAR_DEFS[carKey].baseHandle + (playerData.upgrades[carKey].handling * 0.15);
+            
+            const targetX = LANES[lane];
+            const moveX = (targetX - player.position.x) * (0.1 * handleStat);
+            player.position.x += moveX;
+
+            // Parts Animation
+            if(player.userData.wheel) player.userData.wheel.rotation.z = -moveX * 2;
+            player.userData.roofG.visible = (cam === '3rd');
+            player.userData.dash.visible = (cam === '1st');
+
+            // Camera - FIXING GLITCH HERE
+            if(cam === '1st') {
+                // Moved camera slightly UP and FORWARD to avoid clipping dashboard
+                camera.position.copy(player.position).add(new THREE.Vector3(-0.45, 1.15, -0.2)); 
+                camera.lookAt(player.position.x - 0.45, 1.15, -20);
+                
+                document.getElementById('mirror-box').style.display = 'block';
+                mCam.position.copy(player.position).add(new THREE.Vector3(0, 1.1, 0));
+                mCam.lookAt(player.position.x, 1.1, 50);
+                mRen.render(scene, mCam);
+            } else {
+                camera.position.lerp(new THREE.Vector3(player.position.x * 0.5, 4, 9), 0.1);
+                camera.lookAt(player.position.x * 0.5, 0, -5);
+                document.getElementById('mirror-box').style.display = 'none';
+            }
+
+            // Environment
+            roadTex.offset.y -= speed * 0.01;
+            
+            // Economy Logic
+            score += speed;
+            if(score > 500) {
+                // Earn money based on speed
+                const gain = Math.floor(speed * 0.5); 
+                if(tick % 10 === 0) { // Throttle updates
+                    sessionMoney += gain;
+                    const mg = document.getElementById('money-gain');
+                    mg.innerText = `+$${sessionMoney}`;
+                    mg.style.opacity = '1';
+                }
+            }
+            document.getElementById('score-val').innerText = Math.floor(score);
+
+            // Spawning
+            if(tick % 20 === 0) {
+                const s = spawnTree(-300); scenery.push(s); scene.add(s);
+            }
+            scenery.forEach((s, i) => {
+                s.position.z += speed;
+                if(s.position.z > 20) { scene.remove(s); scenery.splice(i,1); }
+            });
+
+            if(tick % 50 === 0) {
+                const e = createCar(Object.keys(CAR_DEFS)[Math.floor(Math.random()*3)], false);
+                e.position.set(LANES[Math.floor(Math.random()*4)], 0, -250);
+                enemies.push(e); scene.add(e);
+            }
+
+            // Collision
+            enemies.forEach((e, i) => {
+                e.position.z += (speed * 0.8); // Enemy speed relative
+                if(Math.abs(player.position.x - e.position.x) < 1.6 && Math.abs(player.position.z - e.position.z) < 3.8) {
+                    gameOver();
+                }
+                if(e.position.z > 20) { scene.remove(e); enemies.splice(i, 1); }
+            });
+
+            tick++;
+            speed += 0.0002; // Acceleration over time
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if(!isPlaying) return;
+            if(e.key === 'a' || e.key === 'ArrowLeft') lane = Math.max(0, lane - 1);
+            if(e.key === 'd' || e.key === 'ArrowRight') lane = Math.min(3, lane + 1);
+            if(e.key === 'c') cam = (cam === '1st' ? '3rd' : '1st');
+        });
+
+        // Initialize
+        updateMenuUI();
+        setTheme('day');
+        loop();
+
+    </script>
+</body>
+</html>
